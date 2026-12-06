@@ -1084,6 +1084,97 @@ export interface MockContext extends Context<void> {
   sentActivities: SentActivity[];
 }
 
+test("SessionImpl.publish() replyTarget by URL", async (t) => {
+  const repository = new MemoryRepository();
+  const bot = new BotImpl<void>({
+    kv: new MemoryKvStore(),
+    repository,
+    username: "bot",
+  });
+  const ctx = createMockContext(bot, "https://example.com");
+  const session = new SessionImpl(bot, ctx);
+
+  const questionId = new URL("https://seeker.example/notes/1");
+  const question = new Note({
+    id: questionId,
+    attribution: ctx.getActorUri(bot.identifier),
+    content: "Why is the sky blue?",
+    tos: [PUBLIC_COLLECTION],
+  });
+
+  await t.test("threads under a resolvable remote URI", async () => {
+    ctx.sentActivities = [];
+    ctx.lookupObject = ((uri: URL | string) =>
+      Promise.resolve(
+        uri.toString() === questionId.href ? question : null,
+      )) as never;
+    const answer = await session.publish(text`Rayleigh scattering.`, {
+      replyTarget: questionId,
+    });
+    const object = await (ctx.sentActivities[0].activity as Create)
+      .getObject(ctx);
+    assert.ok(object instanceof Note);
+    assert.deepStrictEqual(object.replyTargetId, questionId);
+    assert.deepStrictEqual(answer.replyTarget?.id, questionId);
+  });
+
+  await t.test("threads under a remote question from a different actor", async () => {
+    ctx.sentActivities = [];
+    const remoteQid = new URL("https://seeker.example/notes/42");
+    const aliceId = "https://seeker.example/@alice";
+    const remoteQuestion = new Note({
+      id: remoteQid,
+      attribution: new URL(aliceId),
+      content: "Oracle, why is the sky blue?",
+      tos: [PUBLIC_COLLECTION],
+    });
+    const alice = new Person({
+      id: new URL(aliceId),
+      preferredUsername: "alice",
+    });
+    const realLookup = ctx.lookupObject.bind(ctx);
+    ctx.lookupObject = ((uri: URL | string, options?: unknown) => {
+      if (uri.toString() === remoteQid.href) {
+        return Promise.resolve(remoteQuestion);
+      }
+      return (realLookup as never)(uri, options);
+    }) as never;
+    const realLoader = await ctx.getDocumentLoader(bot);
+    ctx.getDocumentLoader = (() => (url: string | URL) => {
+      const href = url.toString();
+      if (href === aliceId) {
+        return Promise.resolve({
+          document: alice.toJsonLd(),
+          documentUrl: aliceId,
+        });
+      }
+      return realLoader(href);
+    }) as never;
+    const answer = await session.publish(text`Rayleigh scattering.`, {
+      replyTarget: remoteQid,
+    });
+    const object = await (ctx.sentActivities[0].activity as Create)
+      .getObject(ctx);
+    assert.ok(object instanceof Note);
+    assert.deepStrictEqual(object.replyTargetId, remoteQid);
+    assert.deepStrictEqual(answer.replyTarget?.id, remoteQid);
+    assert.equal(answer.replyTarget?.text, "Oracle, why is the sky blue?");
+  });
+
+  await t.test("publishes unthreaded when the URI cannot be resolved", async () => {
+    ctx.sentActivities = [];
+    ctx.lookupObject = (() => Promise.resolve(null)) as never;
+    const answer = await session.publish(text`Still an answer.`, {
+      replyTarget: questionId,
+    });
+    const object = await (ctx.sentActivities[0].activity as Create)
+      .getObject(ctx);
+    assert.ok(object instanceof Note);
+    assert.equal(object.replyTargetId, null);
+    assert.equal(answer.replyTarget, undefined);
+  });
+});
+
 export function createMockContext(
   bot: BotImpl<void>,
   origin: URL | string,

@@ -189,6 +189,20 @@ export interface SessionPublishOptions<TContextData> {
   readonly attachments?: Document[];
 
   /**
+   * The message to reply to in the published message.  The published message
+   * will set its `inReplyTo` to this target and be delivered to the target's
+   * author.
+   *
+   * This may be given as a {@link Message} already in hand, or as the `URL` of
+   * a message published earlier.  A `URL` is dereferenced (and its author's
+   * document fetched) at publish time; when it cannot be resolved, the
+   * published message simply omits `inReplyTo` rather than failing.
+   *
+   * @since 0.6.0
+   */
+  readonly replyTarget?: Message<MessageClass, TContextData> | URL;
+
+  /**
    * The message to quote in the published message.
    * @since 0.2.0
    */

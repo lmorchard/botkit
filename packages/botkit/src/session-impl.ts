@@ -57,7 +57,6 @@ const logger = getLogger(["botkit", "session"]);
 
 export interface SessionImplPublishOptions<TContextData>
   extends SessionPublishOptions<TContextData> {
-  replyTarget?: Message<MessageClass, TContextData>;
 }
 
 export interface SessionImplPublishOptionsWithClass<
@@ -262,6 +261,25 @@ export class SessionImpl<TContextData> implements Session<TContextData> {
     const id = uuidv7({ msecs: +published }) as Uuid;
     const cls = "class" in options ? options.class : Note;
     const visibility = options.visibility ?? "public";
+    // A reply target given as a URL is dereferenced here, so the rest of
+    // publish() handles only a Message.  An unresolvable target yields
+    // undefined: the message is published without inReplyTo rather than
+    // failing, which is the same trade getReplyTarget() makes internally.
+    let replyTarget: Message<MessageClass, TContextData> | undefined =
+      options.replyTarget instanceof URL ? undefined : options.replyTarget;
+    if (options.replyTarget instanceof URL) {
+      const loader = await this.context.getDocumentLoader(this.bot);
+      try {
+        const object = await this.context.lookupObject(options.replyTarget, {
+          documentLoader: loader,
+        });
+        if (isMessageObject(object)) {
+          replyTarget = await createMessage(object, this, {});
+        }
+      } catch {
+        replyTarget = undefined;
+      }
+    }
     let contentHtml = "";
     for await (const chunk of content.getHtml(this)) {
       contentHtml += chunk;
@@ -330,7 +348,7 @@ export class SessionImpl<TContextData> implements Session<TContextData> {
       contents: options.language == null
         ? [contentHtml]
         : [new LanguageString(contentHtml, options.language), contentHtml],
-      replyTarget: options.replyTarget?.id,
+      replyTarget: replyTarget?.id,
       quote: options.quoteTarget?.id,
       quoteUrl: options.quoteTarget?.id,
       tags,
@@ -416,10 +434,10 @@ export class SessionImpl<TContextData> implements Session<TContextData> {
         { preferSharedInbox, excludeBaseUris },
       );
     }
-    if (options.replyTarget != null) {
+    if (replyTarget != null) {
       await this.context.sendActivity(
         this.bot,
-        options.replyTarget.actor,
+        replyTarget.actor,
         activity,
         { preferSharedInbox, excludeBaseUris, fanout: "skip" },
       );
@@ -458,7 +476,7 @@ export class SessionImpl<TContextData> implements Session<TContextData> {
       msg,
       this,
       cachedObjects,
-      options.replyTarget,
+      replyTarget,
       options.quoteTarget,
       true,
     );
